@@ -2,14 +2,17 @@
 """Vendor the three-brain-js engine from npm into threebrainpy.
 
 Usage:
-    python tools/sync_engine.py 1.4.0            # download, verify, replace the vendored files
-    python tools/sync_engine.py 1.4.0 --dest DIR # also copy the runtime files into DIR
+    python tools/sync_engine.py 1.4.1            # download, verify, replace the vendored files
+    python tools/sync_engine.py 1.4.1 --dest DIR # also copy the runtime files into DIR
     python tools/sync_engine.py --check          # verify vendored files against ENGINE.json
 
-The npm 1.4.0 release ships a bundle built before its version bump (it reports
-1.3.1), so it is vendored with:
-    python tools/sync_engine.py 1.4.0 --accept-bundle-version 1.3.1 \
+The package copy and the docs showcase copy are updated together:
+    python tools/sync_engine.py 1.4.1 \
         --dest docs/showcase-viewer/showcase-viewer/lib/three-brain-1.0.0
+
+A release whose bundle was built before its version bump reports the older
+version (npm 1.4.0 reports 1.3.1). Vendor such a release with
+`--accept-bundle-version <reported version>`.
 
 The script downloads `@rave-ieeg/three-brain@<version>` from the npm registry,
 checks the tarball against the registry's sha512 integrity (and a pinned value
@@ -29,7 +32,6 @@ import io
 import json
 import os
 import re
-import shutil
 import sys
 import tarfile
 import urllib.request
@@ -41,6 +43,7 @@ USER_AGENT = "threebrainpy-sync"
 # Integrity values checked in addition to the registry metadata
 PINNED_INTEGRITY = {
     "1.4.0": "sha512-pNkmyOv9WX1Zx0EQmt4Hv0zAyn8X094NBbZYYxqlKUaV3GhnDI6ZQn7iylxZHNGBzWW8KvIukiwwncnr8tk6gA==",
+    "1.4.1": "sha512-TPcdSUdpCVnoZq6WYD2bvmSQghK89pd0pyD3S69YZAFj+DCQHvuxizqXrAPkCDhFn+OVEdiEiukg8gUccUIdLA==",
 }
 
 # Runtime files taken from `package/dist/` (source maps are left out)
