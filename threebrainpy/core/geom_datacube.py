@@ -1,6 +1,7 @@
 from typing import Union
 import os
 import nibabel
+import numpy as np
 from .geom_template import GeometryTemplate
 from ..utils.volume import read_volume
 from ..utils.temps import temporary_file
@@ -193,15 +194,19 @@ class VolumeCube( GeometryTemplate ):
         self.clickable = False
         self.set_layers( CONSTANTS.LAYER_SYS_MAIN_CAMERA_8 )
         # In JS code, this._transform.multiply( niftiData.model2RAS );
-        # If not transform is given, the volume will be in RAS space, but 
-        # we need to display it in tkrRAS space (since the world space is tkrRAS), 
-        # the trans_mat needs to be RAS to tkrRAS in tkrRAS space for T1
-        # For other modalities, this matrix is going to be set manually via set_affine anyway
+        # The engine places the volume with its own header (scanner RAS) and then
+        # applies `trans_mat`; the world space is the subject's tkrRAS. Default to
+        # the brain's scanner RAS -> tkrRAS (Torig inv(Norig)), which is right for
+        # any volume already in the subject's scanner space (T1-grid atlases,
+        # resampled CT). It equals the volume's own tkr transform for T1-grid
+        # volumes. Volumes in other spaces must call `set_affine()` or
+        # `set_trans_mat()`.
         self._trans_mat = Mat44(
-            volume.vox2ras_tkr * (~volume.vox2ras),
+            brain.vox2ras_tkr * (~brain.vox2ras),
             space_from="ras_tkr", space_to="ras_tkr",
             modality_from="T1", modality_to="T1"
         )
+        self.color_map = None
         group = self._group
         if group is None:
             raise ValueError("Geometry [VolumeCube] must have a group.")
@@ -227,6 +232,18 @@ class VolumeCube( GeometryTemplate ):
         if m.space_to not in CONSTANTS.SUPPORTED_SPACES:
             raise ValueError(f"[VolumeCube.set_affine] `transform.space_to` must be one of {CONSTANTS.SUPPORTED_SPACES}. Current `space_to`: {m.space_to}")
         self._trans_mat = self._brain.set_transform_space(transform = m, space_from = m.space_from, space_to = "ras")
+    def set_trans_mat(self, m) -> None:
+        '''
+        Set the 4x4 matrix that maps the volume's scanner RAS (from its own
+        header) to the subject's tkrRAS. Use this when the matrix was computed
+        elsewhere, e.g. by `threebrainpy.core.coregistration.ct_trans_mat()`.
+        @param m: A `Mat44` or anything `np.asarray` turns into a 4x4 matrix.
+        '''
+        if isinstance(m, Mat44):
+            m = m.mat
+        m = np.asarray(m, dtype=float).reshape(4, 4)
+        self._trans_mat = Mat44(m, space_from="ras_tkr", space_to="ras_tkr",
+                                modality_from="T1", modality_to="T1")
     @property
     def type(self):
         return "datacube2"
@@ -255,4 +272,6 @@ class VolumeCube( GeometryTemplate ):
         data['threshold'] = self.threshold
         data['color_format'] = self._color_format
         data['trans_space_from'] = "scannerRAS"
+        if self.color_map is not None:
+            data['color_map'] = self.color_map
         return data

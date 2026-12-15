@@ -1,0 +1,37 @@
+# Report-only check of the vendored upstream files. Nothing is committed,
+# synced, or opened as a pull request: a failing step means someone should run
+# the matching sync script locally and review the result.
+name: Check vendored files
+
+on:
+  push:
+  pull_request:
+  schedule:
+    # weekly, Monday 06:00 UTC
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-vendored:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Prototypes match SOURCE.json and upstream
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python tools/sync_prototypes.py --check
+
+      # Runs even when the step above fails, so both reports are shown
+      - name: Engine files match ENGINE.json
+        if: ${{ !cancelled() }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python tools/sync_engine.py --check

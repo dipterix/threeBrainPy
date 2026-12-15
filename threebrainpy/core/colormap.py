@@ -68,7 +68,7 @@ class ElectrodeColormap:
                     value_min = np.nanmin([self._value_range[0], value_min])
             if np.isfinite(value_max):
                 if self._initialized:
-                    value_min = np.nanmax([self._value_range[1], value_max])
+                    value_max = np.nanmax([self._value_range[1], value_max])
             if self._hard_range is not None:
                 value_min = np.max([value_min, self._hard_range[0]])
                 value_max = np.min([value_max, self._hard_range[1]])
@@ -80,10 +80,12 @@ class ElectrodeColormap:
         self._initialized = True
     
     def update_from_electrodes(self, *args) -> Union[list[SimpleKeyframe], None]:
-        from ..geom.sphere import ElectrodeSphere
+        from .geom_sphere import ElectrodeSphere
         for contact in args:
             if isinstance(contact, ElectrodeSphere):
                 keyframe = contact._keyframes.get(self.name, None)
+                if keyframe is None:
+                    continue
                 if not self._initialized or ((keyframe.is_continuous) ^ (self._value_type == "continuous") == 0):
                     self.update_from_keyframe(keyframe)
                     yield keyframe

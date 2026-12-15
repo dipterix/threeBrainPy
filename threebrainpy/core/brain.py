@@ -1,5 +1,6 @@
 from typing import Union
 import os
+import json
 import re
 import numpy as np
 from copy import deepcopy
@@ -25,6 +26,34 @@ except:
     DataFrame = None
 
 MNI305_TO_MNI152 = Mat44(CONSTANTS.MNI305_TO_MNI152, space_from="mni305", space_to="mni152")
+
+def ct_colormap(max_value : int = 5000) -> dict:
+    '''
+    Gray ramp color map for CT volumes, the same as R `brain$localize()`:
+    keys 0..max_value from black to white, rescaled to the data range by the viewer.
+    '''
+    keys = range(0, int(max_value) + 1)
+    color_map = {}
+    for key in keys:
+        level = int(round(255.0 * key / max_value))
+        color_map[str(key)] = {"ColorID": key, "Label": key, "R": level, "G": level, "B": level}
+    return {
+        "map": color_map,
+        "mapAlpha": False,
+        "mapMinColorID": 0,
+        "mapMaxColorID": int(max_value),
+        "mapValueRange": [0, int(max_value)],
+        "mapDataType": "continuous",
+        "mapGeomType": "volume",
+        "colorIDAutoRescale": True,
+        "mapVersion": 1.1,
+    }
+
+# Control panel folders shown by default (same set as before; R adds its own per call)
+DEFAULT_CONTROL_PRESETS = (
+    "subject2", "surface_type2", "hemisphere_material", "surface_color", "map_template",
+    "electrodes", "voxel", "animation", "display_highlights",
+)
 
 
 class Brain(object):
@@ -100,6 +129,7 @@ class Brain(object):
         self._volumes = {}
         self._electrode_contacts = {}
         self._electrode_cmaps = {}
+        self._viewer_settings = {}
         # set up global data, this must run prior to _update_matrices
         self._initialize_global_data()
         # Basic information 
@@ -508,13 +538,15 @@ class Brain(object):
         '''
         # In geoms, the name needs to be appended with the subject code
         # possible file names
-        volume_prefix = volume_prefix.lower()
+        # The name keeps the prefix's case: the viewer looks atlases up by exact name,
+        # e.g. `Atlas - aparc_DKTatlas_aseg (<subject>)`. Files are matched ignoring case.
         if name is None:
             name = re.sub(r"[^a-zA-Z0-9_]", "_", volume_prefix)
+        prefix_lower = volume_prefix.lower()
         candidates = [
-            f"{volume_prefix}.mgz",
-            f"{volume_prefix}.nii.gz",
-            f"{volume_prefix}.nii",
+            f"{prefix_lower}.mgz",
+            f"{prefix_lower}.nii.gz",
+            f"{prefix_lower}.nii",
         ]
         volume_files = [x for x in os.listdir(self.path_mri) if x.lower() in candidates]
         if len(volume_files) == 0:
@@ -527,6 +559,97 @@ class Brain(object):
         self._update_matrices(volume_files = [volume_path])
         self._volumes[name] = volume_cube
         return volume_cube
+    def add_ct(self, path : str, space : str = "resampled", transform = None, mri = None,
+               invert : bool = False, name : str = "CT") -> VolumeCube:
+        '''
+        Add a CT (or any volume in another space) for electrode localization.
+        The volume is drawn as a continuous datacube2 named `Atlas - <name> (<subject>)`,
+        placed with its own header and a transform from its scanner RAS to the subject's tkrRAS.
+        Args:
+            path: The CT file (NIfTI or MGZ).
+            space: How the CT relates to the subject's T1:
+                "resampled" (the CT is already in the T1 scanner space, e.g. resliced or
+                SPM-coregistered), "ijk2ras" (`transform` maps CT voxel to T1 RAS),
+                "ras2ras" (`transform` maps CT RAS to T1 RAS), "fsl" (`transform` is a
+                flirt CT-to-MRI matrix; `mri` is the `-ref` image), or "ants" (`transform`
+                is an ANTs/ITK affine with the MRI as the fixed image).
+            transform: A path to the transform file or a 4x4 array; required unless "resampled".
+            mri: The MRI used as the registration reference; required for "fsl".
+            invert: Whether `transform` goes the other way (MRI to CT).
+            name: The volume name, "CT" by default (the localization controls expect "CT").
+        Returns:
+            The `VolumeCube` instance.
+        '''
+        from .coregistration import ct_trans_mat
+        ct_path = os.path.abspath(os.path.expanduser(path))
+        trans_mat = ct_trans_mat(ct_path, self.vox2ras.mat, self.vox2ras_tkr.mat, space,
+                                 transform = transform, mri_img = mri, invert = invert)
+        volume = VolumeWrapper(ct_path)
+        volume_cube = VolumeCube(brain = self, name = f"Atlas - {name} ({self.subject_code})",
+                                 volume = volume, color_format = "RedFormat")
+        volume_cube.set_trans_mat(trans_mat)
+        volume_cube.color_map = ct_colormap()
+        self._volumes[name] = volume_cube
+        return volume_cube
+    def localize(self, ct : Union[str, None] = None, space : str = "resampled", transform = None,
+                 mri = None, invert : bool = False, controllers : Union[dict, None] = None,
+                 control_presets : Union[list, tuple, None] = None) -> "Brain":
+        '''
+        Configure the viewer for electrode localization, like R `brain$localize()`.
+        Adds the T1 slices, the FreeSurfer atlases used to label contacts, the
+        surfaces used for brain-shift correction (`pial-outer-smoothed`, `sphere.reg`)
+        when present, the CT if given, and the localization controls.
+        Then `brain.render()` opens a quick static localization viewer; the YAEL app
+        (`python -m threebrainpy.apps.yael`) is the full workflow.
+        Args:
+            ct, space, transform, mri, invert: see `add_ct()`; `ct=None` localizes on MRI slices.
+            controllers: Extra viewer controllers (name to value); they win over the defaults here.
+            control_presets: Extra control panel presets.
+        Returns:
+            The brain itself.
+        '''
+        ctrl = {"Highlight Box": False, "Outlines": "on"}
+        has_surfaces = len(self._surfaces) > 0
+        if not self._slices:
+            # the first slice volume found, in the order the matrices are read
+            for slice_prefix in CONSTANTS.DEFAULT_SLICE_PREFIXIES:
+                if self.add_slice(slice_prefix) is not None:
+                    break
+        if ct is None:
+            ctrl.update({
+                "Edit Mode": "MRI slice",
+                "Overlay Coronal": True, "Overlay Axial": True, "Overlay Sagittal": True,
+                "Left Opacity": 0.1, "Right Opacity": 0.1,
+            })
+        else:
+            self.add_ct(ct, space = space, transform = transform, mri = mri, invert = invert)
+            ctrl.update({
+                "Left Opacity": 0.4, "Right Opacity": 0.4,
+                "Voxel Type": "CT", "Voxel Display": "normal", "Voxel Min": 3000,
+                "Edit Mode": "CT/volume", "Electrode Shape": "prototype+sphere",
+            })
+            if not has_surfaces:
+                ctrl.update({"Overlay Coronal": True, "Overlay Axial": True, "Overlay Sagittal": True})
+        # Atlases label the contacts (the viewer looks up `Atlas - aparc_aseg (<subject>)` etc.).
+        # R adds them only when a CT is given; they are added in both cases here.
+        for atlas in ("aparc+aseg", "aparc.DKTatlas+aseg", "aparc.a2009s+aseg", "aseg"):
+            atlas_name = re.sub(r"[^a-zA-Z0-9_]", "_", atlas)
+            if atlas_name not in self._volumes:
+                self.add_volume(atlas, is_continuous = False)
+        if not self.has_surface_type("pial"):
+            self.add_surfaces("pial")
+        if not self.has_surface_type("pial-outer-smoothed"):
+            self.add_surfaces("pial-outer-smoothed")
+        if self.has_surface_type("pial-outer-smoothed") and not self.has_surface_type("sphere.reg"):
+            self.add_surfaces("sphere.reg")
+        if controllers:
+            ctrl.update(controllers)
+        presets = ["localization"] + [p for p in DEFAULT_CONTROL_PRESETS if p != "localization"]
+        for preset in (control_presets or []):
+            if preset not in presets:
+                presets.append(preset)
+        self.set_viewer_settings(control_presets = presets, default_controllers = ctrl)
+        return self
     # endregion
     
     # region <Surfaces>
@@ -712,10 +835,10 @@ class Brain(object):
         '''
         Remove all electrode contacts from the brain.
         '''
-        contact_names = [contact.name for _, contact in self._electrode_contacts.items()]
-        for contact_name in contact_names:
-            self._geoms.pop(contact_name, None)
-            self._electrode_contacts.pop(contact_name, None)
+        for _, contact in list(self._electrode_contacts.items()):
+            self._geoms.pop(contact.name, None)
+        self._electrode_contacts.clear()
+        self._electrode_cmaps.clear()
     def add_electrodes(self, table : Union[str, DataFrame], space : Union[str, None] = 'ras') -> int:
         '''
         Add electrodes to the brain.
@@ -969,12 +1092,86 @@ class Brain(object):
             "groups": group_list,
             "geoms": geom_list,
         }
-    def build(self, path : Union[str, None] = None, dry_run : bool = False):
+    def viewer_settings(self, **settings) -> dict:
         '''
-        Build the brain cache. If `path` is not specified, the cache will be built under the temporary directory.
+        The engine settings `build()` sends to the viewer.
+        Defaults mirror R `threeBrain::threejs_brain()`. Settings stored by
+        `self.set_viewer_settings()` (for example by `localize()`) come next, and
+        `settings` passed here win. `default_controllers` dictionaries are merged.
         Args:
-            path: The path to build the cache; default is using the `self._storage` path.
-            dry_run: If True, the cache will not be built, instead, the build process will be printed to the console.
+            settings: Overrides, for example `title`, `background`, `control_presets`,
+                `default_controllers` (dict of controller name to value), `cache_folder`,
+                `worker_script`.
+        Returns:
+            A new dict.
+        '''
+        result = {
+            'title': "",
+            'side_camera': True,
+            'side_canvas_zoom': 1,
+            'side_canvas_width': 250,
+            'side_canvas_shift': [0, 0],
+            'color_maps': {},
+            'default_colormap': None,
+            'hide_controls': False,
+            'control_center': [0, 0, 0],
+            'camera_pos': [500, 0, 0],
+            'font_magnification': 1,
+            'start_zoom': 1,
+            'show_legend': True,
+            'render_timestamp': True,
+            'control_presets': list(DEFAULT_CONTROL_PRESETS),
+            'cache_folder': "lib/threebrain_data-0/",
+            'worker_script': "lib/three-brain-1.0.0/threebrain-worker.js",
+            'lib_path': "lib/",
+            'default_controllers': {},
+            'debug': False,
+            'enable_cache': False,
+            'background': "#FFFFFF",
+            'token': None,
+            'show_inactive_electrodes': True,
+            'side_display': True,
+            'control_display': True,
+            'qrcode': None,
+            'custom_javascript': None,
+            'remote_passkey': None,
+        }
+        for overrides in (self._viewer_settings, settings):
+            for key, value in overrides.items():
+                if key == 'default_controllers' and isinstance(value, dict):
+                    merged = dict(result.get('default_controllers') or {})
+                    merged.update(value)
+                    result[key] = merged
+                else:
+                    result[key] = deepcopy(value)
+        return result
+    def set_viewer_settings(self, **settings) -> dict:
+        '''
+        Store engine settings used by every later `build()` / `render()`.
+        `default_controllers` dictionaries are merged with the stored ones.
+        Returns:
+            The stored settings.
+        '''
+        for key, value in settings.items():
+            if key == 'default_controllers' and isinstance(value, dict):
+                merged = dict(self._viewer_settings.get('default_controllers') or {})
+                merged.update(value)
+                self._viewer_settings[key] = merged
+            else:
+                self._viewer_settings[key] = deepcopy(value)
+        return self._viewer_settings
+    def build_data(self, path : Union[str, None] = None, dry_run : bool = False, skeleton : bool = True, **settings) -> dict:
+        '''
+        Write the viewer data (config JSON and cached files) under `path` and
+        return the widget payload (`data_filename`, `settings`) the engine expects.
+        Args:
+            path: Folder to build in; default is `self._storage` path.
+            dry_run: If True, print what would be written instead.
+            skeleton: If True, also copy the static page skeleton (engine, index
+                assets); set False when the engine is served elsewhere (Shiny).
+            settings: Engine settings overrides, see `viewer_settings()`.
+        Returns:
+            The widget payload dict.
         '''
         config = self.to_dict()
         # Needs to generate a global data dict to include all global data for compatibility
@@ -992,59 +1189,38 @@ class Brain(object):
                 cmaps[ colormap.name ] = cmap_data
         default_cmap = list(cmaps.keys())[0] if len(cmaps) > 0 else None
 
-        # Hard-code for now
+        # Global color look-up tables shipped with the package
         build_group.set_group_data(
             name = '__global_data__.SurfaceColorLUT', 
-            value = template_path(f"lib/threeBrain_data-0/{ build_group.cache_name }/ContinuousSample.json"),
+            value = template_path(f"lib/threebrain_data-0/{ build_group.cache_name }/ContinuousSample.json"),
             is_cache = True
         )
         build_group.set_group_data(
             name = '__global_data__.VolumeColorLUT', 
-            value = template_path(f"lib/threeBrain_data-0/{ build_group.cache_name }/FreeSurferColorLUT.json"),
+            value = template_path(f"lib/threebrain_data-0/{ build_group.cache_name }/FreeSurferColorLUT.json"),
             is_cache = True
         )
         build_group.set_group_data(
             name = '__global_data__.FSColorLUT', 
-            value = template_path(f"lib/threeBrain_data-0/{ build_group.cache_name }/FSColorLUT.json"),
+            value = template_path(f"lib/threebrain_data-0/{ build_group.cache_name }/FSColorLUT.json"),
             is_cache = True
         )
-        
-        settings = config['settings']
-        settings['title'] = ""
-        settings['side_camera'] = True
-        settings['side_canvas_zoom'] = 1
-        settings['side_canvas_width'] = 250
-        settings['side_canvas_shift'] = [0, 0]
-        settings['color_maps'] = cmaps
-        settings['default_colormap'] = default_cmap
-        settings['hide_controls'] = False
-        settings['control_center'] = [0, 0, 0]
-        settings['camera_pos'] = [500, 0, 0]
-        settings['font_magnification'] = 1
-        settings['start_zoom'] = 1
-        settings['show_legend'] = True
-        settings['render_timestamp'] = True
-        settings['control_presets'] = [
-            "subject2", "surface_type2", "hemisphere_material", "surface_color", "map_template",
-            "electrodes", "voxel", "animation", "display_highlights"
-        ]
-        settings['cache_folder'] = "lib/threebrain_data-0/"
-        settings['lib_path'] = "lib/"
-        settings['default_controllers'] = []
-        settings['debug'] = False
-        settings['background'] = "#FFFFFF"
-        settings['token'] = None
-        settings['show_inactive_electrodes'] = True
-        settings['side_display'] = True
-        settings['control_display'] = True
-        settings['custom_javascript'] = None
 
-        # write files
-        # dry_run = False
-        # path=os.path.join(ensure_default_temporary_directory(), "test")
+        settings = self.viewer_settings(**settings)
+        if not settings.get('color_maps'):
+            settings['color_maps'] = cmaps
+        if settings.get('default_colormap') is None:
+            settings['default_colormap'] = default_cmap
+
         if path is None:
             path = self._storage.name
-        init_skeleton(path, dry_run = dry_run)
+        data_dir = os.path.join(path, "lib", "threebrain_data-0")
+        if skeleton:
+            init_skeleton(path, dry_run = dry_run)
+        elif dry_run:
+            print(f"Create directory: {data_dir}")
+        else:
+            os.makedirs(data_dir, exist_ok = True)
         # for each group data, check if is_cache, if so, copy the file to the cache folder
         for group in config['groups']:
             group.build(path = path, dry_run = dry_run)
@@ -1053,21 +1229,31 @@ class Brain(object):
         if dry_run:
             print(f"Writing {config_fname}...")
         else:
-            import json
             s = json.dumps({
                 "groups": config['groups'],
                 "geoms": config['geoms'],
             }, cls = GeomEncoder)
-            with open(os.path.join(path, "lib", "threebrain_data-0", config_fname), "w") as f:
+            with open(os.path.join(data_dir, config_fname), "w") as f:
                 f.write(s)
-        
-        widget_data = {
+        return {
             'data_filename' : config_fname,
             "force_render":True,
             'settings' : settings,
         }
-
-        # construct index.html
+    def build(self, path : Union[str, None] = None, dry_run : bool = False, **settings) -> dict:
+        '''
+        Build a static viewer page (index.html, engine and data) under `path`.
+        If `path` is not specified, the page is built under the temporary directory.
+        Args:
+            path: The path to build the cache; default is using the `self._storage` path.
+            dry_run: If True, the cache will not be built, instead, the build process will be printed to the console.
+            settings: Engine settings overrides, see `viewer_settings()`.
+        Returns:
+            The widget payload dict.
+        '''
+        if path is None:
+            path = self._storage.name
+        widget_data = self.build_data(path = path, dry_run = dry_run, skeleton = True, **settings)
         if dry_run:
             print("Writing index.html...")
         else:
@@ -1084,24 +1270,24 @@ class Brain(object):
             index_path = os.path.join(path, "index.html")
             with open(index_path, "w") as f:
                 f.write(index_content)
-        # set global data
-        # dict_keys(['__global_data__DemoSubject', '__global_data__.VolumeColorLUT', '__global_data__.FSColorLUT'])
-        # config['groups'][0]['group_data']['__global_data__DemoSubject']
         return widget_data
         
-    def render(self, launch_browser = True, host = "localhost", port = None, **kwargs : dict):
+    def render(self, launch_browser = True, host = "localhost", port = None, dry_run : bool = False, **settings):
         '''
-        Render the brain cache. If `path` is not specified, the cache will be rendered under the temporary directory.
+        Build the static viewer under the temporary directory and serve it over HTTP.
         Args:
-            path: The path to render the cache; default is using the `self._storage` path.
-            kwargs: Other arguments to be passed to `subprocess.call`.
+            launch_browser: Whether to open the viewer in the default browser.
+            host, port: Address of the local server; `port=None` picks a free port.
+            dry_run: If True, print what would be built and do not start the server.
+            settings: Engine settings overrides, see `viewer_settings()`.
         '''
-        self.build(dry_run = False, path=ensure_temporary_directory("_threebrainpy-viewers"), **kwargs)
-        if not kwargs.get("dry_run", False):
+        self.build(dry_run = dry_run, path=ensure_temporary_directory("_threebrainpy-viewers"), **settings)
+        if not dry_run:
             server = start_service(host = host, port = port)
             print("[threebrainpy] viewer is running at: http://{}:{}".format(server.host, server.port))
             if launch_browser:
                 server.browse()
+            return server
         
 
 

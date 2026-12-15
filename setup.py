@@ -60,6 +60,8 @@ setup(
             'threebrainpy': [
                   'templates/*', 'templates/lib/*/*', 'templates/lib/threebrain_data-0/__global_data/*',
                   'extensions/labextension/*', 'extensions/nbextension/*',
+                  'prototypes/*.json',
+                  'apps/www/*',
             ],
       },
       python_requires='>=3',
@@ -69,4 +71,8 @@ setup(
             'pandas',
             'matplotlib',
       ],
+      extras_require={
+            # Optional: Shiny for Python integration (`threebrainpy.apps`) and the YAEL app
+            'shiny': ['shiny>=1.0'],
+      },
 )

@@ -1,0 +1,15 @@
+{
+  "bundle_version": "1.3.1",
+  "files": {
+    "manifest.json": "5763a7bd9e6913d87a54fd43621545c0081f75b256d620f99255e1c813052b53",
+    "threebrain-main.js": "cbcb0dc2525827a5d79b517d3321996546a0e03cee6d387bdf7d9d7715cafe99",
+    "threebrain-main.js.LICENSE.txt": "5b481f3ffb3038028a983b63b0b119a9e95d0267a4a2f6318a9c49a739f5d911",
+    "threebrain-worker.js": "2ec209f4348aed0d50a568b570f80a0ecfdb5c59d5a746da9949f307be8a656f",
+    "threebrain-worker.js.LICENSE.txt": "6ff2316a5cf60ec7a89dc90d90b537b68d4ba083ab076b4bb049dc8e516bb124"
+  },
+  "integrity": "sha512-pNkmyOv9WX1Zx0EQmt4Hv0zAyn8X094NBbZYYxqlKUaV3GhnDI6ZQn7iylxZHNGBzWW8KvIukiwwncnr8tk6gA==",
+  "package": "@rave-ieeg/three-brain",
+  "synced_at": "2026-12-14T22:26:39Z",
+  "tarball": "https://registry.npmjs.org/@rave-ieeg/three-brain/-/three-brain-1.4.0.tgz",
+  "version": "1.4.0"
+}

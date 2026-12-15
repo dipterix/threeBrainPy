@@ -5,7 +5,13 @@
 ```sh
 # Bare minimal
 pip install threebrainpy
+
+# With the optional Shiny apps
+pip install "threebrainpy[shiny]"
 ```
+
+The `shiny` extra is needed only for the [electrode localization app](localization.md) and for
+[showing the viewer in Shiny for Python](shiny.md).
 
 ## Simple example
 

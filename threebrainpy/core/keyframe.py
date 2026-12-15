@@ -46,7 +46,7 @@ class SimpleKeyframe:
         return self._value
     @property
     def is_continuous(self):
-        return self._dtype is 'continuous'
+        return self._dtype == 'continuous'
     @property
     def levels(self):
         '''

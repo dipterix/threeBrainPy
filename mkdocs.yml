@@ -18,6 +18,8 @@ markdown_extensions:
 nav:
   - Home: index.md
   - "Getting Started": getting-started.md
+  - "Electrode Localization": localization.md
+  - "Shiny for Python": shiny.md
   - "API Reference": 
     - "<code>threebrainpy.core</code>": 
       - "<code>&lt;Class Brain&gt;</code>": api-core-brain.md

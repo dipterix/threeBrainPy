@@ -11,6 +11,9 @@ The project is part of [YAEL](https://yael.wiki/).
 ```sh
 # Bare minimal
 pip install threebrainpy
+
+# With the optional Shiny apps (electrode localization, viewer in Shiny for Python)
+pip install "threebrainpy[shiny]"
 ```
 
 
@@ -39,6 +42,18 @@ brain.add_surfaces("pial")
 brain.render()
 ```
 
+## Electrode localization
+
+`threebrainpy` ships an electrode localization app built with [Shiny for Python](https://shiny.posit.co/py/). It needs the optional extra, `pip install "threebrainpy[shiny]"`; the rest of the package never imports `shiny`.
+
+```sh
+python -m threebrainpy.apps.yael --subject sub01 --fs-dir /path/to/freesurfer/sub01
+```
+
+The app opens in the browser. Choose the coregistration pipeline (RAVE, SPM, iElVis, FSL, ANTs, or no CT) and the CT, MRI and transform files it needs, plan the electrode groups, click the contacts in the viewer, and save `electrodes.csv` with the same columns RAVE writes. The app does not run any imaging pipeline: coregister the CT to the MRI first. See [docs/localization.md](docs/localization.md).
+
+To show the viewer in your own Shiny app, use `output_brain`, `render_brain` and `BrainProxy` from `threebrainpy.apps`; see [docs/shiny.md](docs/shiny.md).
+
 ## Documentation
 
 Please check the documentation [here](https://dipterix.org/threeBrainPy/).
@@ -56,11 +71,21 @@ Here is a comparison of the Python vs R packages:
 |---------|--------|---|
 | 3D Brain | :white_check_mark: | :white_check_mark: |
 | 3D Electrodes | :white_check_mark: | :white_check_mark: |
-| Electrode Localization | :white_check_mark: | :heart: |
-| Dashboard Integration  | :white_check_mark: | :heart: |
+| Electrode Localization | :white_check_mark: | :white_check_mark: (optional `shiny` extra) |
+| Dashboard Integration  | :white_check_mark: | :white_check_mark: (Shiny for Python, optional) |
 
 * :white_check_mark: = implemented
 * :heart: = will implement if I get enough requests or I get grants to do so
+
+## Development
+
+```sh
+pip install -e ".[shiny]"
+pip install -r requirements-dev.txt
+pytest
+```
+
+The viewer engine (`@rave-ieeg/three-brain` on npm) and the electrode prototypes (`inst/prototypes` in [threeBrain](https://github.com/dipterix/threeBrain)) are vendored copies. `python tools/sync_engine.py <version>` and `python tools/sync_prototypes.py` update them; with `--check`, both only verify the shipped files and change nothing. A GitHub Action runs both checks on every push and weekly. It reports inconsistencies and never blocks a commit.
 
 # Sponsor
 

@@ -61,7 +61,7 @@ class Mat44(object):
             else:
                 map = mat.reshape(4, 4)
                 if not byrow:
-                    mat = mat.transpose()
+                    map = map.transpose()
             self.mat = map
         self.space_from = space_from
         self.space_to = space_to

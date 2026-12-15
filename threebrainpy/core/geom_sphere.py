@@ -151,6 +151,11 @@ class ElectrodeSphere(GeometryTemplate):
         # override position to tkrRAS
         data['position'] = self.get_position(space = "ras_tkr")
 
+        data['subtype'] = "SphereGeometry"
+        data['prototype_name'] = None
+        data['fixed_color'] = None
+        data['surface_offset'] = 0.0
+        data['additional_info'] = {}
         data['radius'] = self.radius
         data['width_segments'] = self.width_segments
         data['height_segments'] = self.height_segments
